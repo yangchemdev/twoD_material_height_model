@@ -251,5 +251,14 @@ def main():
                  show=not args.no_show)
 
 
+# ---------------------------------------------------------------- example runs
+# (Anaconda Prompt, from the repo folder)
+#   conda activate ana
+#   python model.py data\example_book.xlsx
+#   python model.py data\example_book.xlsx --model both --predict data\example_new.xlsx
+#   python model.py data\example_book.xlsx --model three-channels --no-prompt --no-save
+#   python model.py data\example_book.xlsx --intensity C_L --no-show
+#   python model.py -h
+
 if __name__ == "__main__":
     main()

@@ -177,5 +177,13 @@ def main():
         cmd_add_image(args.book, args.image, args.trim)
 
 
+# ---------------------------------------------------------------- example runs
+# (Anaconda Prompt, from the repo folder)
+#   conda activate ana
+#   python databook.py fill data\example_book.xlsx
+#   python databook.py fill data\example_book.xlsx --out data\book_filled.xlsx
+#   python databook.py add-image data\my_book.xlsx images\flake01.tif
+#   python databook.py -h
+
 if __name__ == "__main__":
     main()
