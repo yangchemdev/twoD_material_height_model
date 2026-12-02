@@ -163,14 +163,22 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fill", help="fill missing RGB/HSV cells")
-    f.add_argument("book")
+    f.add_argument("book", nargs="?")
     f.add_argument("--out")
+    f.add_argument("--gui", action="store_true", help="pick the book in a dialog")
     a = sub.add_parser("add-image", help="add entries by outlining regions in an image")
-    a.add_argument("book")
-    a.add_argument("image")
+    a.add_argument("book", nargs="?")
+    a.add_argument("image", nargs="?")
+    a.add_argument("--gui", action="store_true", help="pick book and image in dialogs")
     a.add_argument("--trim", type=float, default=0.05,
                    help="fraction trimmed from each end per channel (default 0.05)")
     args = ap.parse_args()
+    if args.gui:
+        args.book = args.book or hm.gui_pick("Select the data book (.xlsx)")
+        if args.cmd == "add-image":
+            args.image = args.image or hm.gui_pick("Select the image (png/jpg/tif)")
+    if not args.book or (args.cmd == "add-image" and not args.image):
+        ap.error("missing file path (pass it or use --gui)")
     if args.cmd == "fill":
         cmd_fill(args.book, args.out)
     elif args.cmd == "add-image":
@@ -183,6 +191,8 @@ def main():
 #   python databook.py fill data\example_book.xlsx
 #   python databook.py fill data\example_book.xlsx --out data\book_filled.xlsx
 #   python databook.py add-image data\my_book.xlsx images\flake01.tif
+#   python databook.py fill --gui
+#   python databook.py add-image --gui          (pick book, then image)
 #   python databook.py -h
 
 if __name__ == "__main__":

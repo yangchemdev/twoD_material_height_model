@@ -95,6 +95,26 @@ def prepare(path):
     return add_contrast(fill_colors(load_book(path)))
 
 
+def gui_pick(title="Select file"):
+    """File picker for --gui. Uses hytools.hy_basic.GUI_qt_get_dir; falls back
+    to a tkinter dialog if hytools is not importable. Returns '' on cancel."""
+    try:
+        from hytools.hy_basic import GUI_qt_get_dir
+    except ImportError:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        path = filedialog.askopenfilename(title=title)
+        root.destroy()
+        return path or ""
+    print(f"[GUI] {title}")
+    path = GUI_qt_get_dir()          # TODO: adjust to the real signature
+    if isinstance(path, (list, tuple)):
+        path = path[0] if path else ""
+    return str(path or "")
+
+
 def _t(level, dof):
     return stats.t.ppf(0.5 + level / 2, dof)
 

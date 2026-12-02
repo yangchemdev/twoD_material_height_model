@@ -170,7 +170,9 @@ def plot_all(book_df, models, loos, new_df, new_pred, level, figdir, show):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("book")
+    ap.add_argument("book", nargs="?", help="data book (omit with --gui)")
+    ap.add_argument("--gui", action="store_true",
+                    help="pick the book (and optionally a file to predict) in a dialog")
     ap.add_argument("--model", default="intensity",
                     choices=["intensity", "three-channels", "both"])
     ap.add_argument("--predict", metavar="NEW.xlsx", help="file of flakes without height")
@@ -188,6 +190,12 @@ def main():
     ap.add_argument("--no-show", action="store_true", help="save figures without showing")
     ap.add_argument("--figdir", default=None, help="default BOOK_figs/")
     args = ap.parse_args()
+    if args.gui:
+        args.book = args.book or hm.gui_pick("Select the data book (.xlsx)")
+        if not args.predict:
+            args.predict = hm.gui_pick("Select flakes to predict (.xlsx), cancel to skip") or None
+    if not args.book:
+        ap.error("no data book given (pass a path or use --gui)")
     book = Path(args.book)
 
     # 1. read + fit + compare
@@ -258,6 +266,7 @@ def main():
 #   python model.py data\example_book.xlsx --model both --predict data\example_new.xlsx
 #   python model.py data\example_book.xlsx --model three-channels --no-prompt --no-save
 #   python model.py data\example_book.xlsx --intensity C_L --no-show
+#   python model.py --gui                       (pick book, then new-entry file or cancel)
 #   python model.py -h
 
 if __name__ == "__main__":

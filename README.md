@@ -28,12 +28,14 @@ pip install -r requirements.txt
 # data book
 python databook.py fill BOOK.xlsx                 # fill empty RGB/HSV cells (backup kept)
 python databook.py add-image BOOK.xlsx IMG.tif    # outline flake, then substrate; type AFM height
+python databook.py add-image --gui                # pick book and image in dialogs
 
 # model (default: intensity model)
 python model.py BOOK.xlsx                         # fit, prompt, save, plot
 python model.py BOOK.xlsx --model both            # fit and compare both models
 python model.py BOOK.xlsx --predict NEW.xlsx      # also write NEW_predicted.xlsx
 python model.py BOOK.xlsx --no-prompt --no-save --no-plot   # fit + LOO error only
+python model.py --gui                             # pick book (+ file to predict) in dialogs
 python model.py -h                                # all options
 ```
 
