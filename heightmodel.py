@@ -96,23 +96,22 @@ def prepare(path):
 
 
 def gui_pick(title="Select file"):
-    """File picker for --gui. Uses hytools.hy_basic.GUI_qt_get_dir; falls back
-    to a tkinter dialog if hytools is not importable. Returns '' on cancel."""
+    """File picker for --gui: hytools.hy_basic.GUI_qt_get_file (PyQt5, remembers
+    the last folder). Falls back to tkinter if hytools is not importable.
+    Returns '' on cancel; if several files are picked, the first is used."""
     try:
-        from hytools.hy_basic import GUI_qt_get_dir
+        from hytools.hy_basic import GUI_qt_get_file
     except ImportError:
         import tkinter as tk
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
+        root.attributes("-topmost", True)
         path = filedialog.askopenfilename(title=title)
         root.destroy()
         return path or ""
-    print(f"[GUI] {title}")
-    path = GUI_qt_get_dir()          # TODO: adjust to the real signature
-    if isinstance(path, (list, tuple)):
-        path = path[0] if path else ""
-    return str(path or "")
+    files = GUI_qt_get_file(proc_str=title, remember=True)
+    return files[0] if files else ""
 
 
 def _t(level, dof):
