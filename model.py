@@ -268,6 +268,20 @@ def main():
 #   python model.py data\example_book.xlsx --intensity C_L --no-show
 #   python model.py --gui                       (pick book, then new-entry file or cancel)
 #   python model.py -h
+#
+# In Spyder / IPython (from the repo folder):
+#   %run model.py data/example_book.xlsx --model both --no-prompt
+#   runfile("model.py", args="data/example_book.xlsx --predict data/example_new.xlsx")
+#
+# From Python, without the command line:
+#   import heightmodel as hm
+#   df = hm.prepare("data/example_book.xlsx")             # load + fill RGB/HSV + contrast
+#   m_int = hm.QuadContrast(["C_I"]).fit(df)              # intensity model
+#   m_3ch = hm.LinearForward(["C_R", "C_G", "C_B"]).fit(df)  # three-channel model
+#   loo, summary = hm.loocv(m_3ch, df)                     # leave-one-out check
+#   print(summary)
+#   new = hm.prepare("data/example_new.xlsx")
+#   print(m_3ch.predict(new))                              # columns h, lo, hi (nm)
 
 if __name__ == "__main__":
     main()

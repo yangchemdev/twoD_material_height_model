@@ -194,6 +194,17 @@ def main():
 #   python databook.py fill --gui
 #   python databook.py add-image --gui          (pick book, then image)
 #   python databook.py -h
+#
+# In Spyder / IPython (from the repo folder):
+#   %run databook.py fill data/example_book.xlsx --out data/book_filled.xlsx
+#   runfile("databook.py", args="add-image --gui")
+#
+# From Python:
+#   import databook as db, heightmodel as hm
+#   db.cmd_fill("data/example_book.xlsx", out="data/book_filled.xlsx")
+#   img = db.load_image("images/flake01.tif")
+#   rgb, npx = db.region_color(img, [(100, 120), (180, 120), (180, 200), (100, 200)])
+#   print(rgb, hm.rgb_to_hsv(*rgb))                       # trimmed-mean color in the polygon
 
 if __name__ == "__main__":
     main()
