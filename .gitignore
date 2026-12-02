@@ -179,5 +179,7 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
-# notebook outputs
-*_results.xlsx
+# script outputs
+*_predicted.xlsx
+*.bak.xlsx
+*_figs/
