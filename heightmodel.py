@@ -101,14 +101,14 @@ def _t(level, dof):
 
 # ---------------------------------------------------------------- model A
 class QuadContrast:
-    """(A) Direct regression: thickness = c0 + c1 C + c2 C^2, OLS.
+    """'intensity' model: thickness = c0 + c1 C + c2 C^2, OLS.
 
     C = combined intensity contrast, default C_I (I = (R+G+B)/3); C_L
     (luminance) or C_V also available. Accepts several features (each gets its
     own polynomial terms) but with 5-20 flakes keep it to one. 95 % interval = OLS
     prediction interval for a new flake, t_{n-p} s sqrt(1 + x0 (X'X)^-1 x0').
     """
-    name = "A: quadratic in contrast"
+    name = "intensity"
 
     def __init__(self, features=("C_I",), degree=2):
         self.features, self.degree = list(features), degree
@@ -124,7 +124,7 @@ class QuadContrast:
         X, y = self._X(d), d["thickness_nm"].to_numpy(float)
         n, p = X.shape
         if n <= p:
-            raise ValueError(f"model A: {n} points for {p} parameters")
+            raise ValueError(f"intensity model: {n} flakes for {p} parameters")
         self.coef_ = np.linalg.lstsq(X, y, rcond=None)[0]
         r = y - X @ self.coef_
         self.n_, self.p_ = n, p
@@ -154,7 +154,7 @@ class QuadContrast:
 
 # ---------------------------------------------------------------- model B
 class LinearForward:
-    """(B) Forward model per channel, C_c = a_c + b_c d, fitted by OLS.
+    """'three channels' model: per channel C_c = a_c + b_c d, fitted by OLS.
 
     For a new flake with contrasts y_c the thickness is the weighted
     least-squares inverse
@@ -165,7 +165,7 @@ class LinearForward:
     Channel noises are treated as independent (they are likely correlated in
     practice, which makes this interval somewhat optimistic for >1 channel).
     """
-    name = "B: linear forward, inverted"
+    name = "three channels"
 
     def __init__(self, channels=("C_R", "C_G", "C_B")):
         self.channels = list(channels)
@@ -175,7 +175,7 @@ class LinearForward:
         x = d["thickness_nm"].to_numpy(float)
         n = len(x)
         if n <= 2:
-            raise ValueError(f"model B: {n} points for a line")
+            raise ValueError(f"three-channel model: {n} flakes, need >= 3")
         self.n_, self.xbar_ = n, x.mean()
         self.Sxx_ = np.sum((x - x.mean()) ** 2)
         self.a_, self.b_, self.s_ = {}, {}, {}
@@ -231,8 +231,14 @@ def loocv(model, df, level=0.95):
     """Leave-one-out predictions on the calibration rows + summary dict."""
     cols = getattr(model, "features", None) or model.channels
     d = df.dropna(subset=["thickness_nm"] + cols)
-    out = pd.concat([model.clone().fit(d.drop(index=i)).predict(d.loc[[i]], level)
-                     for i in d.index])
+    try:
+        out = pd.concat([model.clone().fit(d.drop(index=i)).predict(d.loc[[i]], level)
+                         for i in d.index])
+    except ValueError as e:              # too few flakes to leave one out
+        print(f"  LOO skipped for {model.name}: {e}")
+        return None, {"model": model.name, "inputs": "+".join(cols), "n": len(d),
+                      "RMSE_LOO_nm": np.nan, "MAE_LOO_nm": np.nan,
+                      "CI_coverage_LOO": np.nan}
     out["thickness_nm"] = d["thickness_nm"]
     err = out["h"] - out["thickness_nm"]
     cover = ((out.thickness_nm >= out.lo) & (out.thickness_nm <= out.hi)).mean()

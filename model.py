@@ -1,14 +1,19 @@
 """Fit, compare and apply height models built from the data book.
 
-    python model.py BOOK.xlsx [--predict NEW.xlsx] [options]
+    python model.py BOOK.xlsx [--model intensity|three-channels|both] [--predict NEW.xlsx]
+
+Models (--model, default intensity):
+  intensity       thickness = c0 + c1 C + c2 C^2, C = combined intensity
+                  contrast (default I = (R+G+B)/3, see --intensity)
+  three-channels  C_c = a_c + b_c d for R, G, B, inverted by weighted LSQ
+  both            fit both and compare them
 
 Steps (all but the fit are optional):
-  1. read the book (missing RGB/HSV filled in memory) and fit both models
-       A: thickness = c0 + c1 C + c2 C^2,  C = combined intensity contrast (C_I)
-       B: C_c = a_c + b_c d per channel (R, G, B), inverted by weighted LSQ
-     and print leave-one-out errors so the two can be compared
+  1. read the book (missing RGB/HSV filled in memory), fit, print leave-one-out
+     error and 95 % CI coverage
   2. --predict NEW.xlsx : same layout as the book with thickness blank; writes
-     NEW_predicted.xlsx with height + 95 % CI from both models
+     NEW_predicted.xlsx with the thickness column filled (first model listed
+     above that was fitted) and height + 95 % CI columns for each model
   3. prompt for a new flake typed by hand            (skip: --no-prompt)
   4. save fitted parameters to JSON                   (skip: --no-save)
   5. plots, saved as PNG and shown                    (skip: --no-plot / --no-show)
@@ -23,7 +28,7 @@ import heightmodel as hm
 
 
 # ---------------------------------------------------------------- helpers
-def predict_both(models, df, level):
+def predict_all(models, df, level):
     out = []
     for key, m in models.items():
         p = m.predict(df, level)
@@ -31,16 +36,18 @@ def predict_both(models, df, level):
         lo, hi = m.h_range_
         p[f"extrap_{key}"] = (p[f"h_nm_{key}"] < lo) | (p[f"h_nm_{key}"] > hi)
         out.append(p)
-    return pd.concat(out, axis=1)
+    out = pd.concat(out, axis=1)
+    out.attrs["keys"] = list(models)
+    return out
 
 
 def print_pred(df, pred):
     for i in pred.index:
         lab = df.at[i, "comment"] or f"row {i + 2}"
-        s = "  ".join(f"{k}: {pred.at[i, f'h_nm_{k}']:5.2f} nm "
+        s = "  ".join(f"{k.replace('_', ' ')}: {pred.at[i, f'h_nm_{k}']:5.2f} nm "
                       f"[{pred.at[i, f'lo_nm_{k}']:.2f}, {pred.at[i, f'hi_nm_{k}']:.2f}]"
                       + (" (outside calibration range)" if pred.at[i, f"extrap_{k}"] else "")
-                      for k in ("A", "B"))
+                      for k in pred.attrs["keys"])
         print(f"  {lab:30s} {s}")
 
 
@@ -63,7 +70,7 @@ def prompt_entries(models, level):
         row = [np.nan] + ask_color("sample") + ask_color("substrate")
         row.append(input("  comment (optional): ").strip())
         df = hm.add_contrast(hm.fill_colors(pd.DataFrame([row], columns=hm.COLS)))
-        pred = predict_both(models, df, level)
+        pred = predict_all(models, df, level)
         print_pred(df, pred)
         rows.append(pd.concat([df, pred], axis=1))
     return pd.concat(rows, ignore_index=True) if rows else None
@@ -73,72 +80,82 @@ def prompt_entries(models, level):
 def plot_all(book_df, models, loos, new_df, new_pred, level, figdir, show):
     import matplotlib.pyplot as plt
     cal = book_df.dropna(subset=["thickness_nm"])
-    A, B = models["A"], models["B"]
     lv = f"{level:.0%}"
     figs = {}
 
-    # A: thickness vs intensity contrast
-    fA, ax = plt.subplots(figsize=(6, 4.5))
-    xa = A.features[0]
-    xg = pd.DataFrame({xa: np.linspace(min(0, cal[xa].min()), cal[xa].max() * 1.1, 200)})
-    pg = A.predict(xg, level)
-    ax.fill_between(xg[xa], pg.lo, pg.hi, color="0.85", label=f"{lv} prediction band")
-    ax.plot(xg[xa], pg.h, "k-", label="quadratic fit")
-    ax.plot(cal[xa], cal.thickness_nm, "o", label="data book")
-    if new_df is not None:
-        ax.errorbar(new_df[xa], new_pred.h_nm_A,
-                    yerr=[new_pred.h_nm_A - new_pred.lo_nm_A, new_pred.hi_nm_A - new_pred.h_nm_A],
-                    fmt="s", color="tab:red", capsize=3, label="new (predicted)")
-    ax.set(xlabel=f"intensity contrast {xa}", ylabel="thickness (nm)", title=A.name)
-    ax.legend()
-    figs["model_A"] = fA
+    def err(k, h):
+        return [h - new_pred[f"lo_nm_{k}"], new_pred[f"hi_nm_{k}"] - h]
 
-    # B: forward lines per channel
-    fB, ax = plt.subplots(figsize=(6, 4.5))
-    dg = np.linspace(0, cal.thickness_nm.max() * 1.1, 200)
-    colors = {"C_R": "tab:red", "C_G": "tab:green", "C_B": "tab:blue"}
-    for c in B.channels:
-        col = colors.get(c, "k")
-        y, lo, hi = B.forward(dg, c, level)
-        ax.fill_between(dg, lo, hi, color=col, alpha=0.12)
-        ax.plot(dg, y, "-", color=col)
-        ax.plot(cal.thickness_nm, cal[c], "o", color=col, label=c)
+    if "intensity" in models:              # thickness vs intensity contrast
+        m = models["intensity"]
+        f, ax = plt.subplots(figsize=(6, 4.5))
+        x = m.features[0]
+        span = cal[x].max() - cal[x].min()
+        xg = pd.DataFrame({x: np.linspace(cal[x].min() - 0.1 * span,
+                                          cal[x].max() + 0.1 * span, 200)})
+        pg = m.predict(xg, level)
+        ax.fill_between(xg[x], pg.lo, pg.hi, color="0.85", label=f"{lv} prediction band")
+        ax.plot(xg[x], pg.h, "k-", label="quadratic fit")
+        ax.plot(cal[x], cal.thickness_nm, "o", label="data book")
         if new_df is not None:
-            ax.errorbar(new_pred.h_nm_B, new_df[c],
-                        xerr=[new_pred.h_nm_B - new_pred.lo_nm_B, new_pred.hi_nm_B - new_pred.h_nm_B],
-                        fmt="s", mfc="white", color=col, capsize=3)
-    ax.set(xlabel="thickness (nm)", ylabel="contrast",
-           title=f"{B.name}\nlines: fit ± {lv} band; open squares: new flakes at predicted d")
-    ax.legend()
-    figs["model_B"] = fB
+            h = new_pred["h_nm_intensity"]
+            ax.errorbar(new_df[x], h, yerr=err("intensity", h), fmt="s",
+                        color="tab:red", capsize=3, label="new (predicted)")
+        ax.set(xlabel=f"intensity contrast {x}", ylabel="thickness (nm)",
+               title="intensity model")
+        ax.legend()
+        figs["model_intensity"] = f
 
-    # parity, leave-one-out
-    fP, axs = plt.subplots(1, 2, figsize=(10, 4.3), sharex=True, sharey=True)
-    lim = [min(0, *(l.lo.min() for l, _ in loos.values())),
-           max(*(l.hi.max() for l, _ in loos.values()), cal.thickness_nm.max()) * 1.05]
-    for ax, (k, (l, s)) in zip(axs, loos.items()):
-        ax.errorbar(l.thickness_nm, l.h, yerr=[l.h - l.lo, l.hi - l.h], fmt="o", capsize=2)
-        ax.plot(lim, lim, "k--", lw=1)
-        ax.set(xlim=lim, ylim=lim, xlabel="AFM thickness (nm)",
-               title=f"{models[k].name}\nLOO RMSE {s['RMSE_LOO_nm']:.2f} nm, "
-                     f"coverage {s['CI_coverage_LOO']:.0%}")
-    axs[0].set_ylabel(f"leave-one-out prediction ± {lv} (nm)")
-    figs["parity_LOO"] = fP
+    if "three_channels" in models:         # forward lines per channel
+        m = models["three_channels"]
+        f, ax = plt.subplots(figsize=(6, 4.5))
+        dg = np.linspace(0, cal.thickness_nm.max() * 1.1, 200)
+        colors = {"C_R": "tab:red", "C_G": "tab:green", "C_B": "tab:blue"}
+        for c in m.channels:
+            col = colors.get(c, "k")
+            y, lo, hi = m.forward(dg, c, level)
+            ax.fill_between(dg, lo, hi, color=col, alpha=0.12)
+            ax.plot(dg, y, "-", color=col)
+            ax.plot(cal.thickness_nm, cal[c], "o", color=col, label=c)
+            if new_df is not None:
+                h = new_pred["h_nm_three_channels"]
+                ax.errorbar(h, new_df[c], xerr=err("three_channels", h), fmt="s",
+                            mfc="white", color=col, capsize=3)
+        ax.set(xlabel="thickness (nm)", ylabel="contrast",
+               title=f"three-channel model\nlines: fit ± {lv} band; "
+                     "open squares: new flakes at predicted d")
+        ax.legend()
+        figs["model_three_channels"] = f
 
-    # new predictions, A vs B
-    if new_df is not None and len(new_df):
-        fN, ax = plt.subplots(figsize=(7, 0.5 * len(new_df) + 1.2))
+    ok = {k: v for k, v in loos.items() if v[0] is not None}
+    if ok:                                 # parity, leave-one-out
+        f, axs = plt.subplots(1, len(ok), figsize=(5 * len(ok), 4.3), squeeze=False)
+        lim = [min(0, *(l.lo.min() for l, _ in ok.values())),
+               max(*(l.hi.max() for l, _ in ok.values()), cal.thickness_nm.max()) * 1.05]
+        for ax, (k, (l, s)) in zip(axs[0], ok.items()):
+            ax.errorbar(l.thickness_nm, l.h, yerr=[l.h - l.lo, l.hi - l.h], fmt="o", capsize=2)
+            ax.plot(lim, lim, "k--", lw=1)
+            ax.set(xlim=lim, ylim=lim, xlabel="AFM thickness (nm)",
+                   title=f"{models[k].name}\nLOO RMSE {s['RMSE_LOO_nm']:.2f} nm, "
+                         f"coverage {s['CI_coverage_LOO']:.0%}")
+        axs[0, 0].set_ylabel(f"leave-one-out prediction ± {lv} (nm)")
+        figs["parity_LOO"] = f
+
+    if new_df is not None and len(new_df):  # new predictions
+        f, ax = plt.subplots(figsize=(7, 0.5 * len(new_df) + 1.2))
         y = np.arange(len(new_df))
-        for k, dy, col in (("A", -0.12, "tab:purple"), ("B", 0.12, "tab:orange")):
-            h, lo, hi = (new_pred[f"{c}_{k}"] for c in ("h_nm", "lo_nm", "hi_nm"))
-            ax.errorbar(h, y + dy, xerr=[h - lo, hi - h], fmt="o", color=col,
-                        capsize=3, label=models[k].name)
+        sty = {"intensity": ("tab:purple", -0.12), "three_channels": ("tab:orange", 0.12)}
+        for k in models:
+            col, dy = sty[k]
+            h = new_pred[f"h_nm_{k}"]
+            ax.errorbar(h, y + (dy if len(models) > 1 else 0), xerr=err(k, h), fmt="o",
+                        color=col, capsize=3, label=models[k].name)
         labels = [c or f"row {i + 2}" for i, c in zip(new_df.index, new_df.comment)]
         ax.set_yticks(y, labels)
         ax.invert_yaxis()
         ax.set(xlabel=f"predicted thickness ± {lv} (nm)")
         ax.legend(fontsize=8)
-        figs["predictions"] = fN
+        figs["predictions"] = f
 
     figdir.mkdir(parents=True, exist_ok=True)
     for name, f in figs.items():
@@ -154,12 +171,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("book")
+    ap.add_argument("--model", default="intensity",
+                    choices=["intensity", "three-channels", "both"])
     ap.add_argument("--predict", metavar="NEW.xlsx", help="file of flakes without height")
     ap.add_argument("--out", help="prediction output (default NEW_predicted.xlsx)")
-    ap.add_argument("--a-input", default="C_I", choices=["C_I", "C_L", "C_V"],
-                    help="model A contrast: C_I (R+G+B)/3, C_L luminance, C_V HSV value")
-    ap.add_argument("--b-channels", nargs="+", default=["C_R", "C_G", "C_B"],
-                    help="model B channels (default C_R C_G C_B)")
+    ap.add_argument("--intensity", default="C_I", choices=["C_I", "C_L", "C_V"],
+                    help="intensity model input: C_I (R+G+B)/3 (default), "
+                         "C_L luminance, C_V HSV value")
+    ap.add_argument("--channels", nargs="+", default=["C_R", "C_G", "C_B"],
+                    help="three-channel model channels (default C_R C_G C_B)")
     ap.add_argument("--level", type=float, default=0.95, help="interval level")
     ap.add_argument("--save", default=None, help="model JSON (default BOOK_model.json)")
     ap.add_argument("--no-save", action="store_true")
@@ -175,35 +195,45 @@ def main():
     cal = df.dropna(subset=["thickness_nm"])
     print(f"{book.name}: {len(cal)} flakes with thickness "
           f"({cal.thickness_nm.min():.2f}-{cal.thickness_nm.max():.2f} nm)")
-    models = {"A": hm.QuadContrast([args.a_input]).fit(df),
-              "B": hm.LinearForward(args.b_channels).fit(df)}
+    models = {}
+    if args.model in ("intensity", "both"):
+        models["intensity"] = hm.QuadContrast([args.intensity]).fit(df)
+    if args.model in ("three-channels", "both"):
+        models["three_channels"] = hm.LinearForward(args.channels).fit(df)
     loos = {k: hm.loocv(m, df, args.level) for k, m in models.items()}
     print(pd.DataFrame([s for _, s in loos.values()]).round(3).to_string(index=False))
-    A, B = models["A"], models["B"]
-    print("A: h = " + " + ".join(f"{v:.3g}*{k}" if k != "b0" else f"{v:.3g}"
-                                 for k, v in A.params()["coef"].items())
-          + f"   (residual s = {A.s_:.2f} nm)")
-    for c in B.channels:
-        print(f"B: {c} = {B.a_[c]:.4f} + {B.b_[c]:.4f}*d   (s = {B.s_[c]:.4f})")
+    if "intensity" in models:
+        m = models["intensity"]
+        print("intensity: h = " + " + ".join(
+            f"{v:.3g}*{k}" if k != "b0" else f"{v:.3g}" for k, v in m.params()["coef"].items())
+            + f"   (residual s = {m.s_:.2f} nm, {m.n_ - m.p_} dof)")
+    if "three_channels" in models:
+        m = models["three_channels"]
+        for c in m.channels:
+            print(f"three channels: {c} = {m.a_[c]:.4f} + {m.b_[c]:.4f}*d   (s = {m.s_[c]:.4f})")
 
     # 2. predict a file
     new_df = new_pred = None
     if args.predict:
         new_df = hm.prepare(args.predict)
-        new_pred = predict_both(models, new_df, args.level)
+        new_pred = predict_all(models, new_df, args.level)
         print(f"\npredictions for {args.predict}:")
         print_pred(new_df, new_pred)
         out = args.out or str(Path(args.predict).with_name(
             Path(args.predict).stem + "_predicted.xlsx"))
         res = pd.concat([new_df[hm.COLS], new_pred], axis=1)
+        res["thickness_nm"] = new_pred[f"h_nm_{next(iter(models))}"]
+        header = list(pd.read_excel(args.predict, nrows=0).columns[:14])
+        res.columns = header + list(res.columns[len(header):])
         res.to_excel(out, index=False)
-        print(f"-> {out}")
+        print(f"-> {out}  (thickness column = {models[next(iter(models))].name} model)")
 
     # 3. hand entry
     if not args.no_prompt:
         typed = prompt_entries(models, args.level)
         if typed is not None:             # add typed flakes to the plots
-            pcols = [c for c in typed.columns if c.startswith(("h_nm_", "lo_nm_", "hi_nm_", "extrap_"))]
+            pcols = [c for c in typed.columns
+                     if c.startswith(("h_nm_", "lo_nm_", "hi_nm_", "extrap_"))]
             both = typed if new_df is None else pd.concat(
                 [pd.concat([new_df, new_pred], axis=1), typed], ignore_index=True)
             new_df, new_pred = both.drop(columns=pcols), both[pcols]

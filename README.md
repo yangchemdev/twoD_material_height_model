@@ -29,10 +29,11 @@ pip install -r requirements.txt
 python databook.py fill BOOK.xlsx                 # fill empty RGB/HSV cells (backup kept)
 python databook.py add-image BOOK.xlsx IMG.tif    # outline flake, then substrate; type AFM height
 
-# model
-python model.py BOOK.xlsx                         # fit, compare, prompt, save, plot
+# model (default: intensity model)
+python model.py BOOK.xlsx                         # fit, prompt, save, plot
+python model.py BOOK.xlsx --model both            # fit and compare both models
 python model.py BOOK.xlsx --predict NEW.xlsx      # also write NEW_predicted.xlsx
-python model.py BOOK.xlsx --no-prompt --no-save --no-plot   # fit + comparison only
+python model.py BOOK.xlsx --no-prompt --no-save --no-plot   # fit + LOO error only
 python model.py -h                                # all options
 ```
 
@@ -40,9 +41,9 @@ In `add-image`: left-click the polygon vertices, Backspace removes the last one,
 
 ## Models
 
-Contrast C = (I_sub - I_flake) / I_sub.
+Contrast C = (I_sub - I_flake) / I_sub. Choose with `--model intensity | three-channels | both` (default `intensity`).
 
-- **A, direct quadratic:** thickness = c0 + c1 C + c2 C^2, with C the combined intensity contrast (default I = (R+G+B)/3; `--a-input C_L` uses luminance, `C_V` uses HSV value). 95 % CI = OLS prediction interval.
-- **B, forward linear, inverted:** C_c = a_c + b_c d for each of R, G, B. A new flake's d is the weighted least-squares inverse across channels, weighted by each channel's scatter and the line's uncertainty at d. 95 % CI from the resulting standard error with t(n-2). Channels are treated as independent.
+- **intensity:** thickness = c0 + c1 C + c2 C^2, with C the combined intensity contrast (default I = (R+G+B)/3; `--intensity C_L` uses luminance, `C_V` uses HSV value). 95 % CI = OLS prediction interval.
+- **three channels:** C_c = a_c + b_c d for each of R, G, B. A new flake's d is the weighted least-squares inverse across channels, weighted by each channel's scatter and the line's uncertainty at d. 95 % CI from the resulting standard error with t(n-2). Channels are treated as independent.
 
-`model.py` prints leave-one-out RMSE and CI coverage for both, so they can be compared on the same book.
+`model.py` prints leave-one-out RMSE and CI coverage for each fitted model. In the `--predict` output the thickness column is filled by the intensity model (or the three-channel model if only that one is fitted); every fitted model also gets its own height and CI columns.
