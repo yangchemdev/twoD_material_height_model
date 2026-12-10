@@ -14,7 +14,9 @@ Steps (all but the fit are optional):
   2. --predict NEW.xlsx : same layout as the book with thickness blank; writes
      NEW_predicted.xlsx with the thickness column filled (first model listed
      above that was fitted) and height + 95 % CI columns for each model
-  3. prompt for a new flake typed by hand            (skip: --no-prompt)
+  3. new flakes, plotted with the fit:
+       --image IMG [IMG ...] : outline flake + substrate in each image
+       prompt: type colors by hand, or open an image   (skip: --no-prompt)
   4. save fitted parameters to JSON                   (skip: --no-save)
   5. plots, saved as PNG and shown                    (skip: --no-plot / --no-show)
 """
@@ -64,16 +66,52 @@ def ask_color(obj):
             print("  expected three numbers")
 
 
-def prompt_entries(models, level):
+def predict_row(models, row, level):
+    """Predict one book-layout row, print it, return df + predictions."""
+    df = hm.add_contrast(hm.fill_colors(pd.DataFrame([row], columns=hm.COLS)))
+    pred = predict_all(models, df, level)
+    print_pred(df, pred)
+    return pd.concat([df, pred], axis=1)
+
+
+def image_entries(models, image, level, trim=0.05):
+    """Outline flake, then substrate in an image (as in databook.py add-image)
+    and predict; repeat for more flakes in the same image."""
+    import databook as db
+    name = Path(image).name
+    img = db.load_image(image)
+    rows, k = [], 1
+    while True:
+        print(f"\n{name}: outline the flake, then the substrate")
+        rgb = db.pick_flake(img, name, trim)
+        if rgb is not None:
+            comment = (input(f"  comment (blank = '{name} #{k}'): ").strip()
+                       or f"{name} #{k}")
+            rows.append(predict_row(models, db.color_row(rgb, comment=comment), level))
+            k += 1
+        if (input("another flake in this image? [y/N] ").strip().lower() or "n")[0] != "y":
+            return rows
+
+
+def prompt_entries(models, level, trim=0.05):
     rows = []
-    while (input("\nEnter a new flake by hand? [y/N] ").strip().lower() or "n")[0] == "y":
-        row = [np.nan] + ask_color("sample") + ask_color("substrate")
-        row.append(input("  comment (optional): ").strip())
-        df = hm.add_contrast(hm.fill_colors(pd.DataFrame([row], columns=hm.COLS)))
-        pred = predict_all(models, df, level)
-        print_pred(df, pred)
-        rows.append(pd.concat([df, pred], axis=1))
-    return pd.concat(rows, ignore_index=True) if rows else None
+    while True:
+        s = input("\nNew flake: [t]ype colors, [i]mage, Enter = done: ").strip().lower()
+        if not s:
+            return rows
+        if s[0] == "t":
+            row = [np.nan] + ask_color("sample") + ask_color("substrate")
+            row.append(input("  comment (optional): ").strip())
+            rows.append(predict_row(models, row, level))
+        elif s[0] == "i":
+            path = (input("  image path (blank = file dialog): ").strip().strip('"')
+                    or hm.gui_pick("Select the image (png/jpg/tif)", kind="image"))
+            if not path:
+                continue
+            try:
+                rows += image_entries(models, path, level, trim)
+            except (OSError, ValueError) as e:
+                print(f"  could not use {path}: {e}")
 
 
 # ---------------------------------------------------------------- plots
@@ -185,7 +223,13 @@ def main():
     ap.add_argument("--level", type=float, default=0.95, help="interval level")
     ap.add_argument("--save", default=None, help="model JSON (default BOOK_model.json)")
     ap.add_argument("--no-save", action="store_true")
-    ap.add_argument("--no-prompt", action="store_true", help="skip hand-entry prompt")
+    ap.add_argument("--image", nargs="+", metavar="IMG",
+                    help="image(s) to analyse: outline flake + substrate, as in "
+                         "databook.py add-image")
+    ap.add_argument("--trim", type=float, default=0.05,
+                    help="image colors: fraction trimmed from each end (default 0.05)")
+    ap.add_argument("--no-prompt", action="store_true",
+                    help="skip the new-flake prompt (typed colors or image)")
     ap.add_argument("--no-plot", action="store_true")
     ap.add_argument("--no-show", action="store_true", help="save figures without showing")
     ap.add_argument("--figdir", default=None, help="default BOOK_figs/")
@@ -236,15 +280,19 @@ def main():
         res.to_excel(out, index=False)
         print(f"-> {out}  (thickness column = {models[next(iter(models))].name} model)")
 
-    # 3. hand entry
+    # 3. new flakes: --image files, then the prompt (typed colors or image)
+    rows = []
+    for image in args.image or []:
+        rows += image_entries(models, image, args.level, args.trim)
     if not args.no_prompt:
-        typed = prompt_entries(models, args.level)
-        if typed is not None:             # add typed flakes to the plots
-            pcols = [c for c in typed.columns
-                     if c.startswith(("h_nm_", "lo_nm_", "hi_nm_", "extrap_"))]
-            both = typed if new_df is None else pd.concat(
-                [pd.concat([new_df, new_pred], axis=1), typed], ignore_index=True)
-            new_df, new_pred = both.drop(columns=pcols), both[pcols]
+        rows += prompt_entries(models, args.level, args.trim)
+    if rows:                              # add these flakes to the plots
+        typed = pd.concat(rows, ignore_index=True)
+        pcols = [c for c in typed.columns
+                 if c.startswith(("h_nm_", "lo_nm_", "hi_nm_", "extrap_"))]
+        both = typed if new_df is None else pd.concat(
+            [pd.concat([new_df, new_pred], axis=1), typed], ignore_index=True)
+        new_df, new_pred = both.drop(columns=pcols), both[pcols]
 
     # 4. save
     if not args.no_save:
@@ -267,6 +315,8 @@ def main():
 #   python model.py data\example_book.xlsx --model three-channels --no-prompt --no-save
 #   python model.py data\example_book.xlsx --intensity C_L --no-show
 #   python model.py --gui                       (pick book, then new-entry file or cancel)
+#   python model.py data\example_book.xlsx --image images\flake01.tif images\flake02.tif
+#       (or answer 'i' at the "New flake" prompt to open an image)
 #   python model.py -h
 #
 # In Spyder / IPython (from the repo folder):

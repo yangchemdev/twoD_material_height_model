@@ -74,11 +74,18 @@ def region_color(img, verts, trim=0.05):
     return stats.trim_mean(px, trim, axis=0), len(px)
 
 
-def pick_polygon(img, title):
-    """Click vertices, Enter closes the loop. Backspace removes the last point."""
+def pick_polygon(img, title, prev=()):
+    """Click vertices, Enter closes the loop. Backspace removes the last point.
+
+    prev: earlier polygons drawn for reference (e.g. the flake while picking the
+    substrate). Returns the vertex list, or None if the window was closed with
+    fewer than 3 points.
+    """
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(9, 7))
     ax.imshow(np.clip(img / 255, 0, 1))
+    for v in prev:
+        ax.fill(*zip(*v), fc="none", ec="c", lw=1.5)
     ax.set_title(title + "\nclick vertices, Backspace = undo, Enter = close loop")
     pts = []
     line, = ax.plot([], [], "y.-", lw=1)
@@ -104,9 +111,36 @@ def pick_polygon(img, title):
     fig.canvas.mpl_connect("button_press_event", on_click)
     fig.canvas.mpl_connect("key_press_event", on_key)
     plt.show()
-    if len(pts) < 3:
-        raise SystemExit("polygon needs >= 3 points; nothing added")
-    return pts
+    return pts if len(pts) >= 3 else None
+
+
+def pick_flake(img, name, trim=0.05):
+    """Outline flake, then substrate. Returns {'flake': rgb, 'substrate': rgb}
+    (trimmed-mean RGB), or None if a polygon was abandoned."""
+    rgb, polys = {}, []
+    for obj in ("flake", "substrate"):
+        verts = pick_polygon(img, f"{name}: outline the {obj}", polys)
+        if verts is None:
+            print("  polygon needs >= 3 points; entry discarded")
+            return None
+        polys.append(verts)
+        try:
+            rgb[obj], npx = region_color(img, verts, trim)
+        except ValueError as e:
+            print(f"  {e}; entry discarded")
+            return None
+        print(f"  {obj:9s}: {npx} px  RGB = {np.round(rgb[obj], 1)}  "
+              f"HSV = {np.round(hm.rgb_to_hsv(*rgb[obj]), 1)}")
+    return rgb
+
+
+def color_row(rgb, thickness=np.nan, comment=""):
+    """Book row (thickness, sample RGB HSV, substrate RGB HSV, comment)."""
+    return ([thickness] + [round(float(v), 2) for v in rgb["flake"]]
+            + [round(v, 2) for v in hm.rgb_to_hsv(*rgb["flake"])]
+            + [round(float(v), 2) for v in rgb["substrate"]]
+            + [round(v, 2) for v in hm.rgb_to_hsv(*rgb["substrate"])]
+            + [comment])
 
 
 def ask(prompt, cast=str, allow_blank=False):
@@ -136,22 +170,13 @@ def append_row(book, row):
 def cmd_add_image(book, image, trim=0.05):
     img = load_image(image)
     while True:
-        rgb = {}
-        for obj in ("flake", "substrate"):
-            verts = pick_polygon(img, f"{Path(image).name}: outline the {obj}")
-            rgb[obj], npx = region_color(img, verts, trim)
-            hsv = hm.rgb_to_hsv(*rgb[obj])
-            print(f"{obj:9s}: {npx} px  RGB = {np.round(rgb[obj], 1)}  "
-                  f"HSV = {np.round(hsv, 1)}")
+        rgb = pick_flake(img, Path(image).name, trim)
+        if rgb is None:
+            raise SystemExit("nothing added")
         h = ask("AFM height (nm), blank = discard this entry: ", float, True)
         if h is not None:
             comment = ask("comment (optional): ")
-            row = ([h] + [round(float(v), 2) for v in rgb["flake"]]
-                   + [round(v, 2) for v in hm.rgb_to_hsv(*rgb["flake"])]
-                   + [round(float(v), 2) for v in rgb["substrate"]]
-                   + [round(v, 2) for v in hm.rgb_to_hsv(*rgb["substrate"])]
-                   + [comment])
-            append_row(book, row)
+            append_row(book, color_row(rgb, h, comment))
             print(f"appended to {book}")
         if (ask("another flake in this image? [y/N] ") or "n").lower()[0] != "y":
             break
@@ -176,7 +201,7 @@ def main():
     if args.gui:
         args.book = args.book or hm.gui_pick("Select the data book (.xlsx)")
         if args.cmd == "add-image":
-            args.image = args.image or hm.gui_pick("Select the image (png/jpg/tif)")
+            args.image = args.image or hm.gui_pick("Select the image (png/jpg/tif)", kind="image")
     if not args.book or (args.cmd == "add-image" and not args.image):
         ap.error("missing file path (pass it or use --gui)")
     if args.cmd == "fill":

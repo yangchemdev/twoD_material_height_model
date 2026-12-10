@@ -34,12 +34,28 @@ python databook.py add-image --gui                # pick book and image in dialo
 python model.py BOOK.xlsx                         # fit, prompt, save, plot
 python model.py BOOK.xlsx --model both            # fit and compare both models
 python model.py BOOK.xlsx --predict NEW.xlsx      # also write NEW_predicted.xlsx
+python model.py BOOK.xlsx --image IMG1.tif IMG2.tif   # outline flakes in images, predict
 python model.py BOOK.xlsx --no-prompt --no-save --no-plot   # fit + LOO error only
 python model.py --gui                             # pick book (+ file to predict) in dialogs
 python model.py -h                                # all options
 ```
 
-In `add-image`: left-click the polygon vertices, Backspace removes the last one, Enter closes the loop. Each color is the per-channel mean of the middle 90 % of pixel values (5 % trimmed from each end).
+In `add-image`: left-click the polygon vertices, Backspace removes the last one, Enter closes the loop. Each color is the per-channel mean of the middle 90 % of pixel values (5 % trimmed from each end, `--trim` to change). The flake outline stays visible while you outline the substrate. Closing the window with fewer than 3 points discards the entry.
+
+With `--gui`, data-book dialogs (book, `--predict` file) open in the repo's `data/` folder. Image dialogs open in the last folder an image was picked from, which is saved in `last_selected_dir.txt` in the repo folder.
+
+### New flakes in `model.py`
+
+After fitting, `model.py` asks for new flakes to predict:
+
+```
+New flake: [t]ype colors, [i]mage, Enter = done:
+```
+
+- `t`: type sample and substrate colors (`R G B` or `hsv H S V`).
+- `i`: give an image path (blank opens a file dialog). Then outline the flake and the substrate as in `add-image`, and add more flakes from the same image if needed. The comment defaults to `IMAGE #k`.
+
+`--image IMG ...` runs the image step for each listed file before the prompt (it also works with `--no-prompt`). Each new flake's height and 95 % CI are printed and drawn on the model plots. They are not written to any file, so add flakes with a known AFM height through `databook.py add-image`.
 
 ## Models
 

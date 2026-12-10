@@ -10,6 +10,7 @@ Per object (sample / substrate) either the RGB or the HSV group may be blank.
 """
 import colorsys
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -95,23 +96,47 @@ def prepare(path):
     return add_contrast(fill_colors(load_book(path)))
 
 
-def gui_pick(title="Select file"):
-    """File picker for --gui: hytools.hy_basic.GUI_qt_get_file (PyQt5, remembers
-    the last folder). Falls back to tkinter if hytools is not importable.
-    Returns '' on cancel; if several files are picked, the first is used."""
+REPO = Path(__file__).resolve().parent
+DATA_DIR = REPO / "data"                       # start folder for data books
+LAST_DIR_FILE = REPO / "last_selected_dir.txt"  # last image folder
+
+
+def gui_pick(title="Select file", kind="book"):
+    """File picker for --gui (PyQt5 dialog, tkinter fallback). '' on cancel.
+
+    kind='book'  : .xlsx, opens in the repo's data/ folder; nothing remembered.
+    kind='image' : opens in the last image folder (LAST_DIR_FILE) and updates it.
+    """
+    image = kind == "image"
+    start = DATA_DIR
+    if image:
+        try:
+            last = LAST_DIR_FILE.read_text().strip()
+            start = Path(last) if last and Path(last).is_dir() else start
+        except OSError:
+            pass
+    if not start.is_dir():
+        start = REPO
+    filt = ("Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp)" if image
+            else "Excel (*.xlsx)") + ";;All files (*)"
     try:
-        from hytools.hy_basic import GUI_qt_get_file
+        from PyQt5.QtWidgets import QApplication, QFileDialog
+        app = QApplication.instance() or QApplication([])   # noqa: F841 (keep alive)
+        path, _ = QFileDialog.getOpenFileName(None, title, str(start), filt)
     except ImportError:
         import tkinter as tk
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        path = filedialog.askopenfilename(title=title)
+        path = filedialog.askopenfilename(title=title, initialdir=str(start))
         root.destroy()
-        return path or ""
-    files = GUI_qt_get_file(proc_str=title, remember=True)
-    return files[0] if files else ""
+    if path and image:
+        try:
+            LAST_DIR_FILE.write_text(str(Path(path).parent))
+        except OSError as e:
+            print(f"warning: could not save last image folder: {e}")
+    return path or ""
 
 
 def _t(level, dof):
